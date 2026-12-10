@@ -1,7 +1,7 @@
 import json
 import zipfile
 
-from chat_archive.importers import chatgpt, claude_ai, claude_code, codex
+from chat_archive.importers import agent_zero, chatgpt, claude_ai, claude_code, codex
 from chat_archive.model import TEXT, THINKING, TOOL_CALL, TOOL_RESULT
 
 
@@ -119,3 +119,36 @@ def test_claude_code_subagents_are_their_own_conversations(tmp_path):
     assert set(convs) == {"s1", "s1/agent-a1"}
     assert convs["s1"].messages[0].text == "main task"
     assert convs["s1/agent-a1"].meta["parent_session"] == "s1"
+
+
+def test_agent_zero_chat_reads_the_log(tmp_path):
+    logs = [
+        {"no": 0, "id": "g", "type": "response", "content": "Hello, how can I help?", "kvps": {"finished": True}, "timestamp": 1792337649.0, "agentno": 0},
+        {"no": 1, "id": "u", "type": "user", "content": "check the disks", "kvps": {"attachments": ["/a0/usr/uploads/df.txt"]}, "timestamp": 1792337650.0, "agentno": 0},
+        {"no": 2, "id": "m", "type": "util", "content": "", "kvps": {"memories": "recalled"}, "timestamp": 1792337651.0, "agentno": 0},
+        {"no": 3, "id": "a", "type": "agent", "content": "{...}", "kvps": {"thoughts": ["look at df", "then report"], "tool_name": "code_execution_tool",
+                                                                      "tool_args": {"runtime": "terminal", "code": "df -h"}}, "timestamp": 1792337652.0, "agentno": 0},
+        {"no": 4, "id": "c", "type": "code_exe", "content": "/dev/sda1 40%", "kvps": {"code": "df -h"}, "timestamp": 1792337653.0, "agentno": 0},
+        {"no": 5, "id": "w", "type": "warning", "content": "slow", "timestamp": 1792337654.0, "agentno": 0},
+        {"no": 6, "id": "s", "type": "mcp", "content": "result", "kvps": {"tool_name": "gateway.call_tool"}, "timestamp": 1792337655.0, "agentno": 1},
+        {"no": 7, "id": "r", "type": "agent", "content": "", "kvps": {"thoughts": ["done"], "tool_name": "response", "tool_args": {"text": "40% used"}},
+         "timestamp": 1792337656.0, "agentno": 0},
+        {"no": 8, "id": "f", "type": "response", "content": "40% used", "kvps": {"finished": True}, "timestamp": 1792337657.0, "agentno": 0},
+    ]
+    chat = {"id": "1HkR", "name": "Disk check", "created_at": "2026-10-18T15:30:00+00:00", "last_message": "2026-10-18T15:52:00+00:00",
+            "type": "user", "agent_profile": "agent0", "agents": [{"number": 0, "history": "{}"}], "log": {"logs": logs}}
+    d = tmp_path / "chats" / "1HkR"
+    d.mkdir(parents=True)
+    (d / "chat.json").write_text(json.dumps(chat))
+    (tmp_path / "chats" / "empty").mkdir()
+    (tmp_path / "chats" / "empty" / "chat.json").write_text(json.dumps({"id": "empty", "log": {"logs": [logs[0]]}}))
+    [c] = list(agent_zero.parse(tmp_path / "chats"))
+    assert c.source == "agent-zero" and c.external_id == "1HkR" and c.title == "Disk check" and c.created_at.month == 10
+    assert [(m.role, m.kind, m.name) for m in c.messages] == [
+        ("assistant", TEXT, None), ("user", TEXT, None), ("assistant", THINKING, None),
+        ("assistant", TOOL_CALL, "code_execution_tool"), ("tool", TOOL_RESULT, "code_exe"),
+        ("tool", TOOL_RESULT, "gateway.call_tool"), ("assistant", THINKING, None), ("assistant", TEXT, None)]
+    assert c.messages[1].meta["attachments"] == ["df.txt"]
+    assert c.messages[2].text == "look at df\nthen report"
+    assert c.messages[5].meta == {"agent": 1} and c.meta["agents"] == [0, 1]
+    assert all("recalled" not in m.text and m.text != "slow" for m in c.messages)

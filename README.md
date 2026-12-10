@@ -1,6 +1,6 @@
 # chat-archive
 
-One searchable archive of every AI conversation: ChatGPT, claude.ai, Claude Code, Codex, and (next) Agent Zero,
+One searchable archive of every AI conversation: ChatGPT, claude.ai, Claude Code, Codex, Agent Zero, and (next)
 Hermes, OpenClaw and Tropilla. Originals are kept unchanged in a landing zone; the database holds a parsed,
 **secret-masked** copy with full-text search; an MCP server lets permitted agents search and read it.
 
@@ -25,6 +25,7 @@ chat-archive import chatgpt ~/Downloads/chatgpt-export.zip
 chat-archive import claude-ai ~/Downloads/claude-export.zip
 chat-archive import claude-code ~/.claude/projects
 chat-archive import codex ~/.codex/sessions
+chat-archive import agent-zero /opt/.../agent-zero/usr/chats
 chat-archive stats
 chat-archive search '"agent zero" docker'
 chat-archive serve-mcp --port 8000          # tools: search_conversations, get_conversation, archive_stats
@@ -40,7 +41,8 @@ Re-running an import is safe: unchanged live files are skipped by hash, unchange
 | claude.ai | Manual export (Settings, Privacy) | versioned |
 | Claude Code | Local transcripts, synced from each machine | latest |
 | Codex | Local session files | latest |
-| Agent Zero, Hermes, OpenClaw, Tropilla | Next: scheduled import from the homelab hosts | |
+| Agent Zero | `usr/chats/<id>/chat.json`, read from the UI log (timestamped, never summarised); subordinate agents keep their number | latest |
+| Hermes, OpenClaw, Tropilla | Next: scheduled import from the homelab hosts | |
 
 ## Tests
 
