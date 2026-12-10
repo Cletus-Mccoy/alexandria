@@ -1,0 +1,28 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  tests:
+    runs-on: python312
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18-trixie
+        env:
+          POSTGRES_PASSWORD: ci-only-throwaway
+          POSTGRES_DB: archive
+    steps:
+      - name: checkout
+        run: |
+          git clone --depth 1 "$FORGE_URL/${{ github.repository }}.git" src
+          cd src && git fetch --depth 1 origin "${{ github.sha }}" && git checkout -q FETCH_HEAD
+      - name: install
+        run: cd src && python -m venv .venv && .venv/bin/pip install -q -e ".[test]"
+      - name: wait for postgres
+        run: |
+          for i in $(seq 1 30); do python -c "import socket; socket.create_connection(('postgres', 5432), 2)" && break; sleep 2; done
+      - name: tests
+        env:
+          CHAT_ARCHIVE_TEST_DSN: postgresql://postgres:ci-only-throwaway@postgres:5432/archive
+        run: cd src && .venv/bin/python -m pytest -q

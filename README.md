@@ -1,0 +1,48 @@
+# chat-archive
+
+One searchable archive of every AI conversation: ChatGPT, claude.ai, Claude Code, Codex, and (next) Agent Zero,
+Hermes, OpenClaw and Tropilla. Originals are kept unchanged in a landing zone; the database holds a parsed,
+**secret-masked** copy with full-text search; an MCP server lets permitted agents search and read it.
+
+## How it works
+
+1. **Landing zone**: each original export or transcript is stored gzipped under its SHA-256. Exports are kept
+   forever and never rewritten (evidence); live transcripts keep only their latest copy.
+2. **Importers**: one per source, into a common shape (conversation, messages with role, kind, time, tool name).
+   ChatGPT keeps the branch that was active at export time and counts the others. Claude Code subagents become
+   their own conversations, linked to their parent session.
+3. **Masking**: API keys, tokens, private keys, credentials in URLs and `key = value` secrets are replaced by
+   `[masked:<kind>]` before anything reaches the database.
+4. **Tagging**: rules from a YAML file (`CHAT_ARCHIVE_TAG_RULES`) tag conversations, for example by client.
+   Tags with a hidden prefix (default `client:`) are left out of search unless asked for by name.
+5. **Search**: Postgres full-text search (`websearch_to_tsquery`: quotes, `-word`, `or`), best snippet per conversation.
+
+## Use
+
+```
+export CHAT_ARCHIVE_DSN=postgresql://...   CHAT_ARCHIVE_LANDING=/data/landing
+chat-archive import chatgpt ~/Downloads/chatgpt-export.zip
+chat-archive import claude-ai ~/Downloads/claude-export.zip
+chat-archive import claude-code ~/.claude/projects
+chat-archive import codex ~/.codex/sessions
+chat-archive stats
+chat-archive search '"agent zero" docker'
+chat-archive serve-mcp --port 8000          # tools: search_conversations, get_conversation, archive_stats
+```
+
+Re-running an import is safe: unchanged live files are skipped by hash, unchanged conversations are left alone.
+
+## Sources
+
+| Source | How it arrives | Landing |
+|---|---|---|
+| ChatGPT | Manual export (Settings, Data controls), no history API for personal plans | versioned |
+| claude.ai | Manual export (Settings, Privacy) | versioned |
+| Claude Code | Local transcripts, synced from each machine | latest |
+| Codex | Local session files | latest |
+| Agent Zero, Hermes, OpenClaw, Tropilla | Next: scheduled import from the homelab hosts | |
+
+## Tests
+
+`pytest` runs the importer, masking and tagging tests. Set `CHAT_ARCHIVE_TEST_DSN` to a throwaway Postgres to
+also run the end-to-end database test (CI does this with a service container).

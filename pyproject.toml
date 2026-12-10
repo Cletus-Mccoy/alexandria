@@ -1,0 +1,27 @@
+[project]
+name = "chat-archive"
+version = "0.1.0"
+description = "One searchable archive of every AI conversation: ChatGPT, claude.ai, Claude Code, Codex, Agent Zero"
+requires-python = ">=3.11"
+dependencies = [
+  "psycopg[binary]>=3.2",
+  "pyyaml>=6",
+  "mcp==2.3.0",
+  "uvicorn>=0.30",
+]
+
+[project.scripts]
+chat-archive = "chat_archive.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["chat_archive*"]
