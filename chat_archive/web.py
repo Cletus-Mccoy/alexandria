@@ -1,12 +1,15 @@
 """Web UI: browse and search the archive in a browser. Read-only, server-rendered, no JavaScript.
 
 It shows what the database holds, which is masked text only, so a pasted key never reaches a page.
-Run it behind the site's sign-in for the owner only; it has no login of its own.
+Login: HTTP basic auth when CHAT_ARCHIVE_WEB_USER and CHAT_ARCHIVE_WEB_PASSWORD_FILE are set (the password is read
+from a file, never from the environment). Without them the UI refuses to start on anything but loopback.
 Conversations with a hidden tag prefix (default client:) stay out of lists until "show hidden" is ticked.
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import hmac
 import os
 from urllib.parse import urlencode
 
@@ -15,6 +18,8 @@ from jinja2 import DictLoader, Environment, select_autoescape
 from markdown_it import MarkdownIt
 from markupsafe import Markup, escape
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 from starlette.routing import Route
@@ -198,9 +203,52 @@ async def healthz(request: Request) -> Response:
     return PlainTextResponse("ok")
 
 
-app = Starlette(routes=[Route("/", index), Route("/c/{cid:int}", conversation), Route("/app.css", css),
-                        Route("/healthz", healthz)])
+def load_credentials() -> tuple[str, str] | None:
+    user = os.environ.get("CHAT_ARCHIVE_WEB_USER", "")
+    path = os.environ.get("CHAT_ARCHIVE_WEB_PASSWORD_FILE", "")
+    if not (user and path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        password = f.read().strip()
+    if not password:
+        raise SystemExit("chat-archive web: the password file is empty")
+    return user, password
+
+
+class BasicAuth(BaseHTTPMiddleware):
+    """Every route except /healthz needs the user and password. Compared in constant time."""
+
+    def __init__(self, app, credentials: tuple[str, str] | None):
+        super().__init__(app)
+        self.expected = None
+        if credentials:
+            self.expected = base64.b64encode(f"{credentials[0]}:{credentials[1]}".encode()).decode()
+
+    async def dispatch(self, request: Request, call_next):
+        if self.expected is None or request.url.path == "/healthz":
+            return await call_next(request)
+        header = request.headers.get("authorization", "")
+        scheme, _, token = header.partition(" ")
+        if scheme.lower() == "basic" and hmac.compare_digest(token.strip().encode(), self.expected.encode()):
+            return await call_next(request)
+        return PlainTextResponse("login required", status_code=401,
+                                 headers={"WWW-Authenticate": 'Basic realm="chat-archive", charset="UTF-8"'})
+
+
+ROUTES = [Route("/", index), Route("/c/{cid:int}", conversation), Route("/app.css", css), Route("/healthz", healthz)]
+
+
+def make_app(credentials: tuple[str, str] | None = None) -> Starlette:
+    return Starlette(routes=ROUTES, middleware=[Middleware(BasicAuth, credentials=credentials)])
+
+
+app = make_app()  # no login: tests and loopback use
 
 
 def serve(host: str = "0.0.0.0", port: int = 8080) -> None:
-    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, server_header=False)
+    credentials = load_credentials()
+    if credentials is None and host not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit("chat-archive web: set CHAT_ARCHIVE_WEB_USER and CHAT_ARCHIVE_WEB_PASSWORD_FILE, "
+                         "or listen on 127.0.0.1 only")
+    uvicorn.run(make_app(credentials), host=host, port=port, log_level="warning", proxy_headers=True,
+                server_header=False)

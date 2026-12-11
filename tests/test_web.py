@@ -61,3 +61,27 @@ def test_hidden_conversation_is_not_shown_by_id(client):
     cid = client.get("/", params={"q": "dockerfile", "hidden": "1"}).text.split('href="/c/')[1].split('"')[0].split("?")[0]
     assert "Nothing found" in client.get(f"/c/{cid}").text
 
+
+
+def test_login_is_required_when_credentials_are_set(conn, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(web, "DSN", DSN)
+    c = TestClient(web.make_app(("owner", "correct-horse")))
+    assert c.get("/healthz").status_code == 200
+    r = c.get("/")
+    assert r.status_code == 401 and "Basic" in r.headers["www-authenticate"]
+    assert c.get("/", auth=("owner", "wrong")).status_code == 401
+    assert c.get("/", auth=("owner", "correct-horse")).status_code == 200
+
+
+def test_serve_refuses_a_public_listener_without_login(monkeypatch):
+    monkeypatch.delenv("CHAT_ARCHIVE_WEB_USER", raising=False)
+    with pytest.raises(SystemExit):
+        web.serve("0.0.0.0", 0)
+
+
+def test_password_comes_from_a_file(tmp_path, monkeypatch):
+    f = tmp_path / "pw"
+    f.write_text("from-file-pw\n")
+    monkeypatch.setenv("CHAT_ARCHIVE_WEB_USER", "owner")
+    monkeypatch.setenv("CHAT_ARCHIVE_WEB_PASSWORD_FILE", str(f))
+    assert web.load_credentials() == ("owner", "from-file-pw")

@@ -33,8 +33,9 @@ chat-archive serve-web --port 8080          # browse and search in a browser
 ```
 
 The web UI is read-only and server-rendered (no JavaScript, strict CSP). It shows only the masked text the
-database holds and renders markdown with raw HTML switched off. It has no login of its own: run it behind
-the site's sign-in, for the owner only. Conversations with a hidden tag prefix stay out of lists until
+database holds and renders markdown with raw HTML switched off. It asks for a login (HTTP basic auth)
+when CHAT_ARCHIVE_WEB_USER and CHAT_ARCHIVE_WEB_PASSWORD_FILE are set, and refuses to listen beyond loopback
+without them. Conversations with a hidden tag prefix stay out of lists until
 "show hidden" is ticked.
 
 Re-running an import is safe: unchanged live files are skipped by hash, unchanged conversations are left alone.
