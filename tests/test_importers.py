@@ -46,6 +46,19 @@ def test_chatgpt_follows_the_active_branch(tmp_path):
     assert c.created_at.year == 2024
 
 
+def test_chatgpt_split_export_reads_every_part(tmp_path):
+    first = json.loads(zipfile.ZipFile(chatgpt_export(tmp_path)).read("conversations.json"))
+    second = [dict(first[0], id="conv-2", title="Second part")]
+    z = tmp_path / "split.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("conversations-000.json", json.dumps(first))
+        f.writestr("conversations-001.json", json.dumps(second + first))  # a repeat is imported once
+        f.writestr("conversation_summaries.json", json.dumps([{"id": "conv-1"}]))
+    convs = list(chatgpt.parse(z))
+    assert [c.external_id for c in convs] == ["conv-1", "conv-2"]
+    assert convs[1].title == "Second part"
+
+
 def test_claude_ai_export(tmp_path):
     data = [{"uuid": "c1", "name": "Planning", "created_at": "2024-10-01T10:00:00Z", "updated_at": "2024-10-01T11:00:00Z",
              "chat_messages": [

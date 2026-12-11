@@ -1,5 +1,8 @@
 """ChatGPT data export (Settings > Data controls > Export): the zip or its conversations.json.
 
+Older exports hold one conversations.json; exports since late 2026 split it into conversations-000.json,
+conversations-001.json and so on. Both are read.
+
 Each conversation is a tree (every edit or regeneration starts a branch). The archive keeps the
 branch that was active at export time, the one ChatGPT shows, and counts the other branches.
 """
@@ -9,7 +12,7 @@ import json
 from pathlib import Path
 
 from ..model import TEXT, THINKING, TOOL_CALL, TOOL_RESULT, Conversation, Message, clip, ts
-from ._io import load_json_from
+from ._io import load_json_members
 
 SOURCE = "chatgpt"
 LANDING_MODE = "versioned"
@@ -88,9 +91,11 @@ def _conversation(c: dict) -> Conversation | None:
 
 
 def parse(path: Path):
-    data = load_json_from(path, ("conversations.json",))
-    for c in data if isinstance(data, list) else []:
-        conv = _conversation(c)
-        if conv:
-            conv.source_file = str(path)
-            yield conv
+    seen: set[str] = set()
+    for data in load_json_members(path, r"conversations(-\d+)?\.json"):
+        for c in data if isinstance(data, list) else []:
+            conv = _conversation(c)
+            if conv and conv.external_id not in seen:  # a conversation should sit in one part; never import it twice
+                seen.add(conv.external_id)
+                conv.source_file = str(path)
+                yield conv
