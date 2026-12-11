@@ -8,13 +8,15 @@ dependencies = [
   "pyyaml>=6",
   "mcp==2.3.0",
   "uvicorn>=0.30",
+  "jinja2>=3.1",
+  "markdown-it-py>=3",
 ]
 
 [project.scripts]
 chat-archive = "chat_archive.cli:main"
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+test = ["pytest>=8", "httpx>=0.27"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,206 @@
+"""Web UI: browse and search the archive in a browser. Read-only, server-rendered, no JavaScript.
+
+It shows what the database holds, which is masked text only, so a pasted key never reaches a page.
+Run it behind the site's sign-in for the owner only; it has no login of its own.
+Conversations with a hidden tag prefix (default client:) stay out of lists until "show hidden" is ticked.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import os
+from urllib.parse import urlencode
+
+import uvicorn
+from jinja2 import DictLoader, Environment, select_autoescape
+from markdown_it import MarkdownIt
+from markupsafe import Markup, escape
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, PlainTextResponse, Response
+from starlette.routing import Route
+
+from . import db
+from .model import KINDS, TEXT
+from .tags import hidden_prefixes
+
+DSN = os.environ.get("CHAT_ARCHIVE_DSN", "")
+PAGE = 50
+MESSAGES_PAGE = 200
+MARKS = ("", "")  # private-use characters: cannot come from ts_headline input as markup
+_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "breaks": True})
+
+CSS = """
+:root{--fg:#1d1d1f;--mute:#6e6e73;--line:#e5e5ea;--bg:#fff;--soft:#f5f5f7;--acc:#0a66c2;--hl:#fff3b0}
+@media(prefers-color-scheme:dark){:root{--fg:#f2f2f7;--mute:#a1a1a6;--line:#3a3a3c;--bg:#1c1c1e;--soft:#2c2c2e;--acc:#64a8ff;--hl:#5c4d00}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:1.5rem 2rem 4rem}a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+header{display:flex;align-items:baseline;gap:1.5rem;border-bottom:1px solid var(--line);padding-bottom:.8rem;margin-bottom:1rem}
+header h1{font-size:1.3rem;margin:0}header .stats{color:var(--mute);font-size:.85rem}
+form.filters{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin-bottom:1rem}
+form.filters input[type=search]{flex:1 1 22rem;padding:.5rem .7rem;font-size:1rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+form.filters select,form.filters input[type=date]{padding:.4rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+form.filters label{color:var(--mute);font-size:.85rem}button{padding:.45rem 1rem;border:0;border-radius:6px;background:var(--acc);color:#fff;font-size:.95rem;cursor:pointer}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500;font-size:.8rem}td.date{white-space:nowrap;color:var(--mute);font-size:.85rem;width:7.5rem}
+td.src{width:7rem}.src span{font-size:.75rem;padding:.1rem .45rem;border-radius:4px;background:var(--soft)}
+.snippet{color:var(--mute);font-size:.88rem;margin-top:.2rem}mark{background:var(--hl);color:inherit;padding:0 .1rem}
+.tag{font-size:.72rem;color:var(--mute);border:1px solid var(--line);border-radius:4px;padding:0 .35rem;margin-left:.3rem}
+.pager{display:flex;gap:1rem;justify-content:center;margin-top:1.2rem}.empty{color:var(--mute);text-align:center;padding:3rem}
+.meta{color:var(--mute);font-size:.85rem;margin:-.4rem 0 1rem}.msg{border-left:3px solid var(--line);padding:.3rem 0 .3rem 1rem;margin:0 0 1.1rem}
+.msg.user{border-color:var(--acc)}.msg .who{font-size:.78rem;color:var(--mute);margin-bottom:.2rem}
+.msg .body p{margin:.35rem 0}.msg pre{background:var(--soft);padding:.7rem;border-radius:6px;overflow-x:auto;font-size:.85rem}
+.msg code{font-size:.88em}details.msg summary{cursor:pointer;color:var(--mute);font-size:.85rem}details.msg[open] summary{margin-bottom:.3rem}
+"""
+
+TEMPLATES = {
+    "base.html": """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}Chat archive{% endblock %}</title>
+<link rel="stylesheet" href="/app.css"></head><body><main>
+<header><h1><a href="/">Chat archive</a></h1><span class="stats">{% for s in stats %}{{ s.source }} {{ s.conversations }}{% if not loop.last %} · {% endif %}{% endfor %}</span></header>
+{% block body %}{% endblock %}</main></body></html>""",
+    "index.html": """{% extends "base.html" %}{% block body %}
+<form class="filters" method="get" action="/">
+  <input type="search" name="q" value="{{ f.q }}" placeholder="Search: words, &quot;a phrase&quot;, -exclude, or" autofocus>
+  <select name="source"><option value="">all sources</option>{% for s in stats %}<option{% if s.source == f.source %} selected{% endif %}>{{ s.source }}</option>{% endfor %}</select>
+  <select name="tag"><option value="">any tag</option>{% for t in tags %}<option{% if t == f.tag %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+  <label>from <input type="date" name="since" value="{{ f.since }}"></label><label>to <input type="date" name="until" value="{{ f.until }}"></label>
+  <label><input type="checkbox" name="tools" value="1"{% if f.tools %} checked{% endif %}> tool output</label>
+  <label><input type="checkbox" name="hidden" value="1"{% if f.hidden %} checked{% endif %}> show hidden</label>
+  <button>{% if f.q %}Search{% else %}Filter{% endif %}</button>
+</form>
+{% if rows %}<table><tr><th>Date</th><th>Source</th><th>Conversation</th><th>{% if f.q %}Hits{% else %}Messages{% endif %}</th></tr>
+{% for r in rows %}<tr><td class="date">{{ r.created_at|day }}</td><td class="src"><span>{{ r.source }}</span></td>
+<td><a href="/c/{{ r.id }}{{ convq }}">{{ r.title or "(untitled)" }}</a>{% for t in r.tags %}<span class="tag">{{ t }}</span>{% endfor %}
+{% if r.snippet %}<div class="snippet">{{ r.snippet|snippet }}</div>{% endif %}</td>
+<td>{{ r.hits if f.q else r.message_count }}</td></tr>{% endfor %}</table>
+<div class="pager">{% if prev %}<a href="{{ prev }}">← newer</a>{% endif %}{% if next %}<a href="{{ next }}">more →</a>{% endif %}</div>
+{% else %}<p class="empty">Nothing found.</p>{% endif %}
+{% endblock %}""",
+    "conversation.html": """{% extends "base.html" %}{% block title %}{{ c.title or "Conversation" }}{% endblock %}{% block body %}
+<h2>{{ c.title or "(untitled)" }}</h2>
+<p class="meta">{{ c.source }} · {{ c.created_at|day }}{% if c.model %} · {{ c.model }}{% endif %}{% if c.project %} · {{ c.project }}{% endif %}
+ · {{ c.message_count }} messages{% if c.secrets_masked %} · {{ c.secrets_masked }} secrets masked{% endif %}{% for t in c.tags %}<span class="tag">{{ t }}</span>{% endfor %}
+ · {% if f.tools %}<a href="{{ toggle }}">hide tool output</a>{% else %}<a href="{{ toggle }}">show tool output</a>{% endif %}</p>
+{% for m in c.messages %}{% if m.kind == "text" %}
+<div class="msg {{ m.role }}"><div class="who">{{ m.role }}{% if m.name %} · {{ m.name }}{% endif %}{% if m.created_at %} · {{ m.created_at|minute }}{% endif %}</div><div class="body">{{ m.text|md }}</div></div>
+{% else %}<details class="msg {{ m.role }}"><summary>{{ m.kind|replace("_", " ") }}{% if m.name %} · {{ m.name }}{% endif %}{% if m.created_at %} · {{ m.created_at|minute }}{% endif %}</summary><div class="body">{{ m.text|md }}</div></details>{% endif %}
+{% endfor %}
+<div class="pager">{% if prev %}<a href="{{ prev }}">← earlier</a>{% endif %}{% if next %}<a href="{{ next }}">later →</a>{% endif %}</div>
+{% endblock %}""",
+}
+
+
+def _day(v) -> str:
+    return v.strftime("%Y-%m-%d") if isinstance(v, dt.datetime) else ""
+
+
+def _minute(v) -> str:
+    return v.strftime("%Y-%m-%d %H:%M") if isinstance(v, dt.datetime) else ""
+
+
+def _snippet(text: str) -> Markup:
+    """Escape the stored text, then turn only our own markers into <mark>."""
+    safe = str(escape(text or "")).replace("\n", " ")
+    return Markup(safe.replace(MARKS[0], "<mark>").replace(MARKS[1], "</mark>"))
+
+
+def _md_render(text: str) -> Markup:
+    return Markup(_md.render(text or ""))  # html disabled: raw tags in a message render as text
+
+
+env = Environment(loader=DictLoader(TEMPLATES), autoescape=select_autoescape(default=True))
+env.filters.update(day=_day, minute=_minute, snippet=_snippet, md=_md_render)
+
+HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+def _page(name: str, **ctx) -> HTMLResponse:
+    return HTMLResponse(env.get_template(name).render(**ctx), headers=HEADERS)
+
+
+def _date(value: str):
+    try:
+        return dt.datetime.fromisoformat(value).replace(tzinfo=dt.timezone.utc) if value else None
+    except ValueError:
+        return None
+
+
+def _filters(request: Request) -> dict:
+    q = request.query_params
+    return {"q": q.get("q", "").strip()[:500], "source": q.get("source", ""), "tag": q.get("tag", ""),
+            "since": q.get("since", ""), "until": q.get("until", ""), "tools": q.get("tools") == "1",
+            "hidden": q.get("hidden") == "1"}
+
+
+def _int(value: str | None, default: int = 0) -> int:
+    try:
+        return max(0, int(value or default))
+    except ValueError:
+        return default
+
+
+def _qs(f: dict, **extra) -> str:
+    params = {k: ("1" if v is True else v) for k, v in {**f, **extra}.items() if v not in ("", False, None, 0)}
+    return "?" + urlencode(params) if params else ""
+
+
+async def index(request: Request) -> Response:
+    f = _filters(request)
+    page = _int(request.query_params.get("page"))
+    hide = () if f["hidden"] else hidden_prefixes()
+    until = _date(f["until"])
+    if until:
+        until += dt.timedelta(days=1)  # the "to" date is inclusive
+    with db.connect(DSN) as conn:
+        common = dict(source=f["source"] or None, tag=f["tag"] or None, since=_date(f["since"]), until=until,
+                      hide_prefixes=hide, offset=page * PAGE, limit=PAGE + 1)
+        if f["q"]:
+            rows = db.search(conn, f["q"], kinds=KINDS if f["tools"] else (TEXT,), marks=MARKS, **common)
+        else:
+            rows = db.list_conversations(conn, **common)
+        stats, tags = db.stats(conn), db.tags_in_use(conn)
+    more = len(rows) > PAGE
+    keep = {k: f[k] for k in ("tools", "hidden")}
+    return _page("index.html", f=f, rows=rows[:PAGE], stats=stats, tags=tags, convq=_qs(keep),
+                 prev=_qs(f, page=page - 1) or "/" if page else None, next=_qs(f, page=page + 1) if more else None)
+
+
+async def conversation(request: Request) -> Response:
+    f = _filters(request)
+    cid = _int(request.path_params["cid"])
+    page = _int(request.query_params.get("page"))
+    with db.connect(DSN) as conn:
+        c = db.get_conversation(conn, cid, offset=page * MESSAGES_PAGE, limit=MESSAGES_PAGE + 1,
+                                kinds=None if f["tools"] else (TEXT,),
+                                hide_prefixes=() if f["hidden"] else hidden_prefixes())
+        stats = db.stats(conn)
+    if not c:
+        return _page("index.html", f=f, rows=[], stats=stats, tags=[], convq="", prev=None, next=None)
+    more = len(c["messages"]) > MESSAGES_PAGE
+    c["messages"] = c["messages"][:MESSAGES_PAGE]
+    keep = {"tools": f["tools"], "hidden": f["hidden"]}
+    base = f"/c/{cid}"
+    return _page("conversation.html", c=c, f=f, stats=stats,
+                 toggle=base + _qs({**keep, "tools": not f["tools"]}),
+                 prev=base + _qs(keep, page=page - 1) if page else None,
+                 next=base + _qs(keep, page=page + 1) if more else None)
+
+
+async def css(request: Request) -> Response:
+    return Response(CSS, media_type="text/css", headers={"Cache-Control": "max-age=3600"})
+
+
+async def healthz(request: Request) -> Response:
+    return PlainTextResponse("ok")
+
+
+app = Starlette(routes=[Route("/", index), Route("/c/{cid:int}", conversation), Route("/app.css", css),
+                        Route("/healthz", healthz)])
+
+
+def serve(host: str = "0.0.0.0", port: int = 8080) -> None:
+    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, server_header=False)

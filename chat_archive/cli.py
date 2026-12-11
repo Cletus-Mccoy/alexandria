@@ -6,6 +6,7 @@
     chat-archive stats
     chat-archive search "agent zero docker"
     chat-archive serve-mcp --port 8000
+    chat-archive serve-web --port 8080
 
 Environment: CHAT_ARCHIVE_DSN (Postgres), CHAT_ARCHIVE_LANDING (landing zone directory),
 CHAT_ARCHIVE_TAG_RULES (tag rules YAML), CHAT_ARCHIVE_HIDE_TAG_PREFIXES (default client:).
@@ -40,7 +41,16 @@ def main(argv=None) -> int:
     m = sub.add_parser("serve-mcp")
     m.add_argument("--host", default="0.0.0.0")
     m.add_argument("--port", type=int, default=8000)
+    w = sub.add_parser("serve-web")
+    w.add_argument("--host", default="0.0.0.0")
+    w.add_argument("--port", type=int, default=8080)
     args = ap.parse_args(argv)
+
+    if args.cmd == "serve-web":
+        from . import web
+        web.DSN = args.dsn
+        web.serve(args.host, args.port)
+        return 0
 
     if args.cmd == "serve-mcp":
         from . import mcp_server

@@ -133,7 +133,8 @@ def _hidden_filter(hide_prefixes: list[str], include_tags: list[str]) -> tuple[s
 
 
 def search(conn, query: str, *, source: str | None = None, since=None, until=None, kinds=(TEXT,),
-           tag: str | None = None, hide_prefixes=(), include_tags=(), limit: int = 10) -> list[dict]:
+           tag: str | None = None, hide_prefixes=(), include_tags=(), limit: int = 10, offset: int = 0,
+           marks: tuple[str, str] = ("<b>", "</b>")) -> list[dict]:
     where, params = ["m.tsv @@ q", "m.kind = ANY(%s)"], [list(kinds)]
     if source:
         where.append("c.source = %s"); params.append(source)
@@ -157,13 +158,14 @@ def search(conn, query: str, *, source: str | None = None, since=None, until=Non
             FROM hits ORDER BY conversation_id, rank DESC
         )
         SELECT c.id, c.source, c.title, c.created_at, c.model, c.project, c.tags, b.hits, b.seq, round(b.rank::numeric, 4) AS rank,
-               ts_headline('simple', m.text, q.q, 'MaxWords=40, MinWords=15, MaxFragments=2') AS snippet
+               ts_headline('simple', m.text, q.q, %s) AS snippet
         FROM best b JOIN conversations c ON c.id = b.conversation_id
              JOIN messages m ON m.conversation_id = b.conversation_id AND m.seq = b.seq, q
         ORDER BY b.rank DESC, c.created_at DESC
-        LIMIT %s"""
+        OFFSET %s LIMIT %s"""
+    headline = f'MaxWords=40, MinWords=15, MaxFragments=2, StartSel="{marks[0]}", StopSel="{marks[1]}"'
     with conn.cursor() as cur:
-        cur.execute(sql, [query] + params + hidden_params + [limit])
+        cur.execute(sql, [query] + params + hidden_params + [headline, offset, limit])
         return cur.fetchall()
 
 
@@ -188,3 +190,30 @@ def stats(conn) -> list[dict]:
                               sum(secrets_masked) AS secrets_masked, min(created_at) AS first, max(created_at) AS last
                        FROM conversations GROUP BY source ORDER BY source""")
         return cur.fetchall()
+
+
+def list_conversations(conn, *, source: str | None = None, tag: str | None = None, since=None, until=None,
+                       hide_prefixes=(), include_tags=(), offset: int = 0, limit: int = 50) -> list[dict]:
+    """Newest first, for browsing without a query."""
+    where, params = ["true"], []
+    if source:
+        where.append("c.source = %s"); params.append(source)
+    if tag:
+        where.append("%s = ANY(c.tags)"); params.append(tag)
+    if since:
+        where.append("c.created_at >= %s"); params.append(since)
+    if until:
+        where.append("c.created_at < %s"); params.append(until)
+    hidden_sql, hidden_params = _hidden_filter(list(hide_prefixes), list(include_tags) + ([tag] if tag else []))
+    with conn.cursor() as cur:
+        cur.execute(f"""SELECT c.id, c.source, c.title, c.created_at, c.model, c.project, c.tags, c.message_count
+                        FROM conversations c WHERE {' AND '.join(where)}{hidden_sql}
+                        ORDER BY c.created_at DESC NULLS LAST, c.id DESC OFFSET %s LIMIT %s""",
+                    params + hidden_params + [offset, limit])
+        return cur.fetchall()
+
+
+def tags_in_use(conn) -> list[str]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT unnest(tags) AS t FROM conversations ORDER BY 1")
+        return [r["t"] for r in cur.fetchall()]
