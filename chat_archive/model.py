@@ -45,6 +45,8 @@ def ts(value) -> dt.datetime | None:
         v = float(value)
         if v > 1e12:
             v /= 1000.0
+        if not 9.4e8 < v < 4.1e9:  # outside 2000..2100: a corrupt value, not a time
+            return None
         return dt.datetime.fromtimestamp(v, tz=dt.timezone.utc)
     if isinstance(value, str):
         s = value.strip().replace("Z", "+00:00")

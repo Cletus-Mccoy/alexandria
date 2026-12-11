@@ -49,7 +49,12 @@ Re-running an import is safe: unchanged live files are skipped by hash, unchange
 | Claude Code | Local transcripts, synced from each machine | latest |
 | Codex | Local session files | latest |
 | Agent Zero | `usr/chats/<id>/chat.json`, read from the UI log (timestamped, never summarised); subordinate agents keep their number | latest |
-| Hermes, OpenClaw, Tropilla | Next: scheduled import from the homelab hosts | |
+| Hermes | `state.db` (live SQLite): sessions and messages; rewound turns skipped, compacted turns kept | latest (snapshot) |
+| OpenClaw | `agents/<agent>/agent/openclaw-agent.sqlite` per agent: live events, archived generations and the cold `sessions/cold/*.jsonl.zst` files, deduplicated by event id | latest (snapshot; cold files stay with OpenClaw) |
+| Tropilla | `hub.db` (live SQLite): each thread's event stream rebuilt into messages | latest (snapshot) |
+
+Live SQLite databases are never opened in place: the importer copies the database and its WAL to a private temp
+dir, checks the copy, consolidates it with the backup API and lands and parses that snapshot.
 
 ## Tests
 

@@ -1,5 +1,10 @@
 import json
+import shutil
+import sqlite3
+import tempfile
+import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -36,3 +41,46 @@ def load_json_members(path: Path, pattern: str) -> list:
 
 def files_for(path: Path, pattern: str) -> list[Path]:
     return [path] if path.is_file() else sorted(p for p in path.rglob(pattern) if p.is_file())
+
+
+@contextmanager
+def sqlite_snapshot(path: Path, attempts: int = 3):
+    """A consistent, single-file copy of a live SQLite database (WAL mode), for reading only.
+
+    The original is never opened: the database and its WAL are copied to a private temp dir, the copy is
+    checked, then consolidated with SQLite's backup API. A copy taken mid-checkpoint fails the check and is
+    retried. The temp dir is removed afterwards.
+    """
+    path = Path(path)
+    for attempt in range(attempts):
+        tmp = Path(tempfile.mkdtemp(prefix="chat-archive-snap-"))
+        try:
+            copy = tmp / "copy.sqlite"
+            shutil.copyfile(path, copy)
+            wal = path.with_name(path.name + "-wal")
+            if wal.exists():
+                shutil.copyfile(wal, tmp / "copy.sqlite-wal")
+            try:
+                src = sqlite3.connect(copy)
+                ok = src.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                if ok:
+                    out = tmp / path.name
+                    dst = sqlite3.connect(out)
+                    src.backup(dst)
+                    dst.close()
+                src.close()
+            except sqlite3.DatabaseError:
+                ok = False
+            if ok:
+                for f in tmp.glob("copy.sqlite*"):
+                    f.unlink()
+                yield out
+                return
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        time.sleep(1 + attempt)
+    raise RuntimeError(f"{path.name}: no consistent snapshot after {attempts} attempts")
+
+
+def read_only(db_path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
