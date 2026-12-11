@@ -94,8 +94,24 @@ def file_unchanged(conn, source: str, live_key: str, sha256: str) -> bool:
         return cur.fetchone() is not None
 
 
+def _clean(value):
+    """Postgres text and jsonb cannot hold NUL characters (agents sometimes store them); drop them everywhere."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {_clean(k): _clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v) for v in value]
+    return value
+
+
 def upsert(conn, conv: Conversation, file_id: int | None, tags: list[str], secrets_masked: int) -> str:
     """Insert or replace one conversation. Returns 'new', 'updated' or 'same'."""
+    for attr in ("external_id", "title", "model", "project"):
+        setattr(conv, attr, _clean(getattr(conv, attr)))
+    conv.meta = _clean(conv.meta)
+    for m in conv.messages:
+        m.text, m.name, m.external_id, m.role, m.meta = _clean(m.text), _clean(m.name), _clean(m.external_id), _clean(m.role), _clean(m.meta)
     with conn.cursor() as cur:
         cur.execute("SELECT id, updated_at, message_count FROM conversations WHERE source = %s AND external_id = %s",
                     (conv.source, conv.external_id))
@@ -118,7 +134,7 @@ def upsert(conn, conv: Conversation, file_id: int | None, tags: list[str], secre
             status = "new"
         with cur.copy("COPY messages (conversation_id, seq, external_id, role, kind, name, created_at, text, meta) FROM STDIN") as cp:
             for i, m in enumerate(conv.messages):
-                cp.write_row((cid, i, m.external_id, m.role, m.kind, m.name, m.created_at, m.text.replace("\x00", ""),
+                cp.write_row((cid, i, m.external_id, m.role, m.kind, m.name, m.created_at, m.text,
                               json.dumps(m.meta) if m.meta else "{}"))
     return status
 

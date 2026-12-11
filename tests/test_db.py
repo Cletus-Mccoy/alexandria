@@ -53,3 +53,15 @@ def test_import_search_and_reimport(conn, tmp_path, monkeypatch):
     conv = db.get_conversation(conn, hits[0]["id"], include_tags=["client:acme"], hide_prefixes=["client:"])
     assert [m["seq"] for m in conv["messages"]] == [0, 1, 2, 3, 4]
     assert db.get_conversation(conn, hits[0]["id"], hide_prefixes=["client:"]) is None
+
+
+def test_nul_characters_are_dropped_everywhere(conn):
+    from chat_archive.model import Conversation, Message
+    conv = Conversation(source="hermes", external_id="s\x001", title="ti\x00tle", created_at=None, updated_at=None,
+                        project="/w\x00", meta={"k\x00": "v\x00"},
+                        messages=[Message(role="tool", kind="tool_result", text="a\x00b", name="n\x00", meta={"x": "\x00"})])
+    assert db.upsert(conn, conv, None, [], 0) == "new"
+    conn.commit()
+    with conn.cursor() as cur:
+        cur.execute("SELECT c.title, c.external_id, m.text, m.name FROM conversations c JOIN messages m ON m.conversation_id = c.id")
+        assert cur.fetchone() == {"title": "title", "external_id": "s1", "text": "ab", "name": "n"}
