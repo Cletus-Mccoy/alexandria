@@ -85,3 +85,13 @@ def test_password_comes_from_a_file(tmp_path, monkeypatch):
     monkeypatch.setenv("CHAT_ARCHIVE_WEB_USER", "owner")
     monkeypatch.setenv("CHAT_ARCHIVE_WEB_PASSWORD_FILE", str(f))
     assert web.load_credentials() == ("owner", "from-file-pw")
+
+
+def test_favicon_is_an_inline_svg_behind_the_login():
+    c = TestClient(web.make_app(("owner", "correct-horse")))
+    assert c.get("/favicon.svg").status_code == 401
+    for path in ("/favicon.svg", "/favicon.ico"):
+        r = c.get(path, auth=("owner", "correct-horse"))
+        assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+        assert r.text.startswith("<svg") and "<script" not in r.text
+    assert 'rel="icon" href="/favicon.svg"' in web.TEMPLATES["base.html"]

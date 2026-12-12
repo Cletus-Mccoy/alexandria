@@ -57,10 +57,18 @@ td.src{width:7rem}.src span{font-size:.75rem;padding:.1rem .45rem;border-radius:
 .msg code{font-size:.88em}details.msg summary{cursor:pointer;color:var(--mute);font-size:.85rem}details.msg[open] summary{margin-bottom:.3rem}
 """
 
+# Tab icon: an archive box, drawn inline so it needs no file or dependency. Name-neutral on purpose (the service may be renamed).
+FAVICON = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    '<rect x="3" y="5" width="26" height="7" rx="2" fill="#0a66c2"/>'
+    '<path d="M5 13h22v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" fill="#4a90d9"/>'
+    '<rect x="12" y="16" width="8" height="3" rx="1.5" fill="#fff"/></svg>'
+)
+
 TEMPLATES = {
     "base.html": """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}Chat archive{% endblock %}</title>
-<link rel="stylesheet" href="/app.css"></head><body><main>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css"></head><body><main>
 <header><h1><a href="/">Chat archive</a></h1><span class="stats">{% for s in stats %}{{ s.source }} {{ s.conversations }}{% if not loop.last %} · {% endif %}{% endfor %}</span></header>
 {% block body %}{% endblock %}</main></body></html>""",
     "index.html": """{% extends "base.html" %}{% block body %}
@@ -199,6 +207,10 @@ async def css(request: Request) -> Response:
     return Response(CSS, media_type="text/css", headers={"Cache-Control": "max-age=3600"})
 
 
+async def favicon(request: Request) -> Response:
+    return Response(FAVICON, media_type="image/svg+xml", headers={"Cache-Control": "max-age=86400"})
+
+
 async def healthz(request: Request) -> Response:
     return PlainTextResponse("ok")
 
@@ -235,7 +247,8 @@ class BasicAuth(BaseHTTPMiddleware):
                                  headers={"WWW-Authenticate": 'Basic realm="chat-archive", charset="UTF-8"'})
 
 
-ROUTES = [Route("/", index), Route("/c/{cid:int}", conversation), Route("/app.css", css), Route("/healthz", healthz)]
+ROUTES = [Route("/", index), Route("/c/{cid:int}", conversation), Route("/app.css", css),
+          Route("/favicon.svg", favicon), Route("/favicon.ico", favicon), Route("/healthz", healthz)]
 
 
 def make_app(credentials: tuple[str, str] | None = None) -> Starlette:
