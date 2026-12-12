@@ -3,13 +3,14 @@
     chat-archive migrate
     chat-archive import chatgpt ~/Downloads/chatgpt-export.zip
     chat-archive import claude-code ~/.claude/projects
+    chat-archive import-inbox /inbox              (exports uploaded through the web UI)
     chat-archive stats
     chat-archive search "agent zero docker"
     chat-archive serve-mcp --port 8000
     chat-archive serve-web --port 8080
 
 Environment: CHAT_ARCHIVE_DSN (Postgres), CHAT_ARCHIVE_LANDING (landing zone directory),
-CHAT_ARCHIVE_TAG_RULES (tag rules YAML), CHAT_ARCHIVE_HIDE_TAG_PREFIXES (default client:).
+CHAT_ARCHIVE_TAG_RULES (tag rules YAML), CHAT_ARCHIVE_INBOX (upload inbox, default /inbox), CHAT_ARCHIVE_HIDE_TAG_PREFIXES (default client:).
 Output never contains message text except search snippets, which are masked.
 """
 from __future__ import annotations
@@ -33,6 +34,9 @@ def main(argv=None) -> int:
     p.add_argument("path", type=Path)
     p.add_argument("--landing", type=Path, default=Path(os.environ.get("CHAT_ARCHIVE_LANDING", "landing")))
     p.add_argument("--force", action="store_true", help="re-read live files even when their hash is unchanged")
+    ib = sub.add_parser("import-inbox", help="import exports queued by the web UI's upload page")
+    ib.add_argument("path", type=Path, nargs="?", default=None)
+    ib.add_argument("--landing", type=Path, default=Path(os.environ.get("CHAT_ARCHIVE_LANDING", "landing")))
     sub.add_parser("stats")
     s = sub.add_parser("search")
     s.add_argument("query")
@@ -57,6 +61,10 @@ def main(argv=None) -> int:
         mcp_server.DSN = args.dsn
         mcp_server.serve(args.host, args.port)
         return 0
+    if args.cmd == "import-inbox":
+        from . import inbox
+        if not inbox.pending(args.path):
+            return 0  # runs every minute: no database work while the inbox is empty
     if not args.dsn:
         print("error: set CHAT_ARCHIVE_DSN or --dsn", file=sys.stderr)
         return 2
@@ -71,6 +79,9 @@ def main(argv=None) -> int:
             totals = ingest.run(conn, args.source, args.path.expanduser(), args.landing.expanduser(), force=args.force)
             for k, v in sorted(totals.items()):
                 print(f"{k:<28} {v}")
+        elif args.cmd == "import-inbox":
+            from . import inbox
+            inbox.process(conn, args.landing.expanduser(), args.path)
         elif args.cmd == "stats":
             for r in db.stats(conn):
                 print(f"{r['source']:<12} {r['conversations']:>6} conversations {r['messages'] or 0:>8} messages "

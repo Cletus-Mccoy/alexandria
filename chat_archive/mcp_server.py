@@ -23,7 +23,7 @@ MAX_LIMIT = 50
 server = MCPServer(
     name="chat-archive",
     instructions=(
-        "Search the owner's archive of AI conversations (ChatGPT, claude.ai, Claude Code, Codex, Agent Zero and more). "
+        "Search the owner's archive of AI conversations; archive_stats lists the sources it holds and their date ranges. "
         "Use search_conversations with a few distinctive words (web-search syntax: quotes for phrases, - to exclude, or). "
         "Then read a hit with get_conversation. Secrets in the archive are masked. "
         "Client conversations are hidden unless you pass their tag in include_tags."

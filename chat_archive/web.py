@@ -1,4 +1,7 @@
-"""Web UI: browse and search the archive in a browser. Read-only, server-rendered, no JavaScript.
+"""Web UI: browse and search the archive in a browser. Server-rendered, no JavaScript.
+
+Reading is all it does with the database. The one write is the upload page: an export zip (ChatGPT or claude.ai)
+is stored in the inbox (see inbox.py) and the importer ingests it; the web UI never parses an export itself.
 
 It shows what the database holds, which is masked text only, so a pasted key never reaches a page.
 Login: HTTP basic auth when CHAT_ARCHIVE_WEB_USER and CHAT_ARCHIVE_WEB_PASSWORD_FILE are set (the password is read
@@ -21,10 +24,11 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from . import db
+from . import db, inbox
 from .model import KINDS, TEXT
 from .tags import hidden_prefixes
 
@@ -40,7 +44,7 @@ CSS = """
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif}
 main{max-width:1100px;margin:0 auto;padding:1.5rem 2rem 4rem}a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 header{display:flex;align-items:baseline;gap:1.5rem;border-bottom:1px solid var(--line);padding-bottom:.8rem;margin-bottom:1rem}
-header h1{font-size:1.3rem;margin:0}header .stats{color:var(--mute);font-size:.85rem}
+header h1{font-size:1.3rem;margin:0}header .stats{color:var(--mute);font-size:.85rem;flex:1}header nav a{font-size:.9rem}
 form.filters{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin-bottom:1rem}
 form.filters input[type=search]{flex:1 1 22rem;padding:.5rem .7rem;font-size:1rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 form.filters select,form.filters input[type=date]{padding:.4rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
@@ -55,6 +59,8 @@ td.src{width:7rem}.src span{font-size:.75rem;padding:.1rem .45rem;border-radius:
 .msg.user{border-color:var(--acc)}.msg .who{font-size:.78rem;color:var(--mute);margin-bottom:.2rem}
 .msg .body p{margin:.35rem 0}.msg pre{background:var(--soft);padding:.7rem;border-radius:6px;overflow-x:auto;font-size:.85rem}
 .msg code{font-size:.88em}details.msg summary{cursor:pointer;color:var(--mute);font-size:.85rem}details.msg[open] summary{margin-bottom:.3rem}
+form.upload{display:flex;gap:.8rem;align-items:center;margin:1rem 0 1.5rem}.note{color:var(--mute);font-size:.88rem}
+.result{padding:.6rem .9rem;border-radius:6px;background:var(--soft);margin-bottom:1rem}.state-failed,.state-rejected{color:#c0392b}
 """
 
 # Tab icon: an archive box, drawn inline so it needs no file or dependency. Name-neutral on purpose (the service may be renamed).
@@ -69,7 +75,7 @@ TEMPLATES = {
     "base.html": """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}Chat archive{% endblock %}</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css"></head><body><main>
-<header><h1><a href="/">Chat archive</a></h1><span class="stats">{% for s in stats %}{{ s.source }} {{ s.conversations }}{% if not loop.last %} · {% endif %}{% endfor %}</span></header>
+<header><h1><a href="/">Chat archive</a></h1><span class="stats">{% for s in stats %}{{ s.source }} {{ s.conversations }}{% if not loop.last %} · {% endif %}{% endfor %}</span><nav><a href="/upload">Upload export</a></nav></header>
 {% block body %}{% endblock %}</main></body></html>""",
     "index.html": """{% extends "base.html" %}{% block body %}
 <form class="filters" method="get" action="/">
@@ -99,6 +105,20 @@ TEMPLATES = {
 {% else %}<details class="msg {{ m.role }}"><summary>{{ m.kind|replace("_", " ") }}{% if m.name %} · {{ m.name }}{% endif %}{% if m.created_at %} · {{ m.created_at|minute }}{% endif %}</summary><div class="body">{{ m.text|md }}</div></details>{% endif %}
 {% endfor %}
 <div class="pager">{% if prev %}<a href="{{ prev }}">← earlier</a>{% endif %}{% if next %}<a href="{{ next }}">later →</a>{% endif %}</div>
+{% endblock %}""",
+    "upload.html": """{% extends "base.html" %}{% block title %}Upload export{% endblock %}{% block body %}
+<h2>Upload an export</h2>
+<p class="note">A ChatGPT export (Settings, Data controls, Export) or a claude.ai export (Settings, Privacy, Export data),
+the zip as it came. The source is recognised from the file. An export that is already in the archive is refused, and
+from a newer export of the same account only new and changed conversations are added.</p>
+{% if result %}<p class="result state-{{ result.state }}">{{ result.state }}{% if result.source %} · {{ result.source }}{% endif %}: {{ result.detail }}</p>{% endif %}
+<form class="upload" method="post" action="/upload" enctype="multipart/form-data">
+  <input type="file" name="export" accept=".zip,.json" required><button>Upload</button>
+</form>
+{% if rows %}<table><tr><th>When</th><th>Source</th><th>File</th><th>State</th><th>Conversations</th></tr>
+{% for r in rows %}<tr><td class="date">{{ r.at[:16]|replace("T", " ") }}</td><td class="src"><span>{{ r.source }}</span></td><td>{{ r.name }}</td>
+<td class="state-{{ r.state }}">{{ r.state }}</td><td class="note">{% if r.totals %}{% for k, v in r.totals|dictsort %}{% if k.startswith("conversations ") %}{{ k[14:] }} {{ v }} {% endif %}{% endfor %}{% elif r.error %}{{ r.error }}{% endif %}</td></tr>{% endfor %}</table>
+<p class="note">Queued uploads are imported within a minute; reload to see the result.</p>{% endif %}
 {% endblock %}""",
 }
 
@@ -131,8 +151,8 @@ HEADERS = {
 }
 
 
-def _page(name: str, **ctx) -> HTMLResponse:
-    return HTMLResponse(env.get_template(name).render(**ctx), headers=HEADERS)
+def _page(name: str, status: int = 200, **ctx) -> HTMLResponse:
+    return HTMLResponse(env.get_template(name).render(**ctx), status_code=status, headers=HEADERS)
 
 
 def _date(value: str):
@@ -203,6 +223,40 @@ async def conversation(request: Request) -> Response:
                  next=base + _qs(keep, page=page + 1) if more else None)
 
 
+def _same_origin(request: Request) -> bool:
+    """Refuse cross-site form posts: the browser sends basic-auth credentials along with them."""
+    if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return False
+    origin = request.headers.get("origin")
+    return origin is None or origin.split("://", 1)[-1] == request.headers.get("host", "")
+
+
+def _chunks(fileobj, size: int = 1 << 20):
+    while chunk := fileobj.read(size):
+        yield chunk
+
+
+async def upload(request: Request) -> Response:
+    result = None
+    if request.method == "POST":
+        if not _same_origin(request):
+            return PlainTextResponse("cross-site upload refused", status_code=403)
+        form = await request.form(max_files=1, max_fields=2)
+        try:
+            f = form.get("export")
+            if f is None or isinstance(f, str):
+                result = inbox.Received("rejected", "no file chosen")
+            else:
+                result = await run_in_threadpool(inbox.receive, _chunks(f.file), f.filename or "", DSN)
+        finally:
+            await form.close()
+    with db.connect(DSN) as conn:
+        stats = db.stats(conn)
+    rows = await run_in_threadpool(inbox.recent)
+    status = 200 if result is None or result.state != "rejected" else 400
+    return _page("upload.html", stats=stats, result=result, rows=rows, status=status)
+
+
 async def css(request: Request) -> Response:
     return Response(CSS, media_type="text/css", headers={"Cache-Control": "max-age=3600"})
 
@@ -247,7 +301,7 @@ class BasicAuth(BaseHTTPMiddleware):
                                  headers={"WWW-Authenticate": 'Basic realm="chat-archive", charset="UTF-8"'})
 
 
-ROUTES = [Route("/", index), Route("/c/{cid:int}", conversation), Route("/app.css", css),
+ROUTES = [Route("/", index), Route("/c/{cid:int}", conversation), Route("/upload", upload, methods=["GET", "POST"]), Route("/app.css", css),
           Route("/favicon.svg", favicon), Route("/favicon.ico", favicon), Route("/healthz", healthz)]
 
 

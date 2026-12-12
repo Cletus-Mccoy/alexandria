@@ -23,6 +23,7 @@ Hermes, OpenClaw and Tropilla. Originals are kept unchanged in a landing zone; t
 export CHAT_ARCHIVE_DSN=postgresql://...   CHAT_ARCHIVE_LANDING=/data/landing
 chat-archive import chatgpt ~/Downloads/chatgpt-export.zip
 chat-archive import claude-ai ~/Downloads/claude-export.zip
+chat-archive import-inbox /inbox     # exports uploaded through the web UI
 chat-archive import claude-code ~/.claude/projects
 chat-archive import codex ~/.codex/sessions
 chat-archive import agent-zero /opt/.../agent-zero/usr/chats
@@ -44,8 +45,8 @@ Re-running an import is safe: unchanged live files are skipped by hash, unchange
 
 | Source | How it arrives | Landing |
 |---|---|---|
-| ChatGPT | Manual export (Settings, Data controls), no history API for personal plans | versioned |
-| claude.ai | Manual export (Settings, Privacy) | versioned |
+| ChatGPT | Manual export (Settings, Data controls), uploaded on the web UI's Upload page; no history API for personal plans | versioned |
+| claude.ai | Manual export (Settings, Privacy), uploaded on the web UI's Upload page | versioned |
 | Claude Code | Local transcripts, synced from each machine | latest |
 | Codex | Local session files | latest |
 | Agent Zero | `usr/chats/<id>/chat.json`, read from the UI log (timestamped, never summarised); subordinate agents keep their number | latest |
@@ -60,3 +61,11 @@ dir, checks the copy, consolidates it with the backup API and lands and parses t
 
 `pytest` runs the importer, masking and tagging tests. Set `CHAT_ARCHIVE_TEST_DSN` to a throwaway Postgres to
 also run the end-to-end database test (CI does this with a service container).
+
+## Upload page
+
+`/upload` takes a ChatGPT or claude.ai export zip. The web container only writes it into the inbox
+(`CHAT_ARCHIVE_INBOX`, see `chat_archive/inbox.py`): it recognises the source from `conversations.json`, refuses a
+file whose SHA-256 is already in the archive or already queued, and refuses cross-site posts. The importer runs
+`chat-archive import-inbox` every minute, which ingests queued exports through the normal pipeline and writes a
+status file with counts only. A newer export of the same account adds only new and changed conversations.
