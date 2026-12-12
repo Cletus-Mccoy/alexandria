@@ -1,0 +1,6 @@
+Alexandria
+Copyright 2026 The Alexandria contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The runtime dependencies are listed in pyproject.toml and keep their own licences.

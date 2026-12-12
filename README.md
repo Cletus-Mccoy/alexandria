@@ -1,8 +1,18 @@
-# chat-archive
+![Alexandria](assets/banner.jpg)
 
-One searchable archive of every AI conversation: ChatGPT, claude.ai, Claude Code, Codex, Agent Zero, and (next)
-Hermes, OpenClaw and Tropilla. Originals are kept unchanged in a landing zone; the database holds a parsed,
-**secret-masked** copy with full-text search; an MCP server lets permitted agents search and read it.
+# Alexandria
+
+*Copies don’t burn.*
+
+One searchable archive of every AI conversation: ChatGPT, claude.ai, Claude Code, Codex, Agent Zero, Hermes,
+OpenClaw and Tropilla. Originals are kept unchanged in a landing zone; the database holds a parsed,
+**secret-masked** copy with full-text search; an MCP server lets permitted agents search and read it, and a
+read-only web UI lets you browse it.
+
+**Why the name.** The Library of Alexandria copied every scroll from every ship that came into the harbour and
+kept the copy. Alexandria does the same for AI conversations: every chat from every tool is copied in, the
+original is kept exactly as it arrived, and a masked, searchable copy is what people and agents read. The
+library burned; the point of keeping copies is that yours do not.
 
 ## How it works
 
@@ -20,17 +30,18 @@ Hermes, OpenClaw and Tropilla. Originals are kept unchanged in a landing zone; t
 ## Use
 
 ```
+pip install .                               # installs the alexandria command (chat-archive is kept as an alias)
 export CHAT_ARCHIVE_DSN=postgresql://...   CHAT_ARCHIVE_LANDING=/data/landing
-chat-archive import chatgpt ~/Downloads/chatgpt-export.zip
-chat-archive import claude-ai ~/Downloads/claude-export.zip
-chat-archive import-inbox /inbox     # exports uploaded through the web UI
-chat-archive import claude-code ~/.claude/projects
-chat-archive import codex ~/.codex/sessions
-chat-archive import agent-zero /opt/.../agent-zero/usr/chats
-chat-archive stats
-chat-archive search '"agent zero" docker'
-chat-archive serve-mcp --port 8000          # tools: search_conversations, get_conversation, archive_stats
-chat-archive serve-web --port 8080          # browse and search in a browser
+alexandria import chatgpt ~/Downloads/chatgpt-export.zip
+alexandria import claude-ai ~/Downloads/claude-export.zip
+alexandria import-inbox /inbox     # exports uploaded through the web UI
+alexandria import claude-code ~/.claude/projects
+alexandria import codex ~/.codex/sessions
+alexandria import agent-zero /opt/.../agent-zero/usr/chats
+alexandria stats
+alexandria search '"agent zero" docker'
+alexandria serve-mcp --port 8000          # tools: search_conversations, get_conversation, archive_stats
+alexandria serve-web --port 8080          # browse and search in a browser
 ```
 
 The web UI is read-only and server-rendered (no JavaScript, strict CSP). It shows only the masked text the
@@ -38,6 +49,9 @@ database holds and renders markdown with raw HTML switched off. It asks for a lo
 when CHAT_ARCHIVE_WEB_USER and CHAT_ARCHIVE_WEB_PASSWORD_FILE are set, and refuses to listen beyond loopback
 without them. Conversations with a hidden tag prefix stay out of lists until
 "show hidden" is ticked.
+
+The container image (`Dockerfile`) runs the MCP server on port 8000 as an unprivileged user; the same image runs
+the web UI (`alexandria serve-web`) and the importers. The environment variables keep their `CHAT_ARCHIVE_` prefix.
 
 Re-running an import is safe: unchanged live files are skipped by hash, unchanged conversations are left alone.
 
@@ -67,5 +81,15 @@ also run the end-to-end database test (CI does this with a service container).
 `/upload` takes a ChatGPT or claude.ai export zip. The web container only writes it into the inbox
 (`CHAT_ARCHIVE_INBOX`, see `chat_archive/inbox.py`): it recognises the source from `conversations.json`, refuses a
 file whose SHA-256 is already in the archive or already queued, and refuses cross-site posts. The importer runs
-`chat-archive import-inbox` every minute, which ingests queued exports through the normal pipeline and writes a
+`alexandria import-inbox` every minute, which ingests queued exports through the normal pipeline and writes a
 status file with counts only. A newer export of the same account adds only new and changed conversations.
+
+## Security
+
+The archive holds private conversations. Run it behind your own access control: the MCP server has no login of
+its own (it only answers the host names in `MCP_ALLOWED_HOSTS`), and the web UI needs a login before it listens
+beyond loopback. Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

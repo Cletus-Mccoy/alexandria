@@ -21,7 +21,7 @@ DSN = os.environ.get("CHAT_ARCHIVE_DSN", "")
 MAX_LIMIT = 50
 
 server = MCPServer(
-    name="chat-archive",
+    name="alexandria",
     instructions=(
         "Search the owner's archive of AI conversations; archive_stats lists the sources it holds and their date ranges. "
         "Use search_conversations with a few distinctive words (web-search syntax: quotes for phrases, - to exclude, or). "

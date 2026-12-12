@@ -75,9 +75,9 @@ FAVICON = (
 
 TEMPLATES = {
     "base.html": """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}Chat archive{% endblock %}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}Alexandria{% endblock %}</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css"></head><body><main>
-<header><h1><a href="/">Chat archive</a></h1><span class="stats">{% for s in stats %}{{ s.source }} {{ s.conversations }}{% if not loop.last %} · {% endif %}{% endfor %}</span><nav><a href="/upload">Upload export</a></nav></header>
+<header><h1><a href="/">Alexandria</a></h1><span class="stats">{% for s in stats %}{{ s.source }} {{ s.conversations }}{% if not loop.last %} · {% endif %}{% endfor %}</span><nav><a href="/upload">Upload export</a></nav></header>
 {% block body %}{% endblock %}</main></body></html>""",
     "index.html": """{% extends "base.html" %}{% block body %}
 <form class="filters" method="get" action="/">
@@ -279,7 +279,7 @@ def load_credentials() -> tuple[str, str] | None:
     with open(path, encoding="utf-8") as f:
         password = f.read().strip()
     if not password:
-        raise SystemExit("chat-archive web: the password file is empty")
+        raise SystemExit("alexandria web: the password file is empty")
     return user, password
 
 
@@ -300,7 +300,7 @@ class BasicAuth(BaseHTTPMiddleware):
         if scheme.lower() == "basic" and hmac.compare_digest(token.strip().encode(), self.expected.encode()):
             return await call_next(request)
         return PlainTextResponse("login required", status_code=401,
-                                 headers={"WWW-Authenticate": 'Basic realm="chat-archive", charset="UTF-8"'})
+                                 headers={"WWW-Authenticate": 'Basic realm="Alexandria", charset="UTF-8"'})
 
 
 ROUTES = [Route("/", index), Route("/c/{cid:int}", conversation), Route("/upload", upload, methods=["GET", "POST"]), Route("/app.css", css),
@@ -317,7 +317,7 @@ app = make_app()  # no login: tests and loopback use
 def serve(host: str = "0.0.0.0", port: int = 8080) -> None:
     credentials = load_credentials()
     if credentials is None and host not in ("127.0.0.1", "localhost", "::1"):
-        raise SystemExit("chat-archive web: set CHAT_ARCHIVE_WEB_USER and CHAT_ARCHIVE_WEB_PASSWORD_FILE, "
+        raise SystemExit("alexandria web: set CHAT_ARCHIVE_WEB_USER and CHAT_ARCHIVE_WEB_PASSWORD_FILE, "
                          "or listen on 127.0.0.1 only")
     uvicorn.run(make_app(credentials), host=host, port=port, log_level="warning", proxy_headers=True,
                 server_header=False)

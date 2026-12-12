@@ -1,13 +1,13 @@
-"""chat-archive command line.
+"""Alexandria command line (installed as alexandria, and as chat-archive for existing deployments).
 
-    chat-archive migrate
-    chat-archive import chatgpt ~/Downloads/chatgpt-export.zip
-    chat-archive import claude-code ~/.claude/projects
-    chat-archive import-inbox /inbox              (exports uploaded through the web UI)
-    chat-archive stats
-    chat-archive search "agent zero docker"
-    chat-archive serve-mcp --port 8000
-    chat-archive serve-web --port 8080
+    alexandria migrate
+    alexandria import chatgpt ~/Downloads/chatgpt-export.zip
+    alexandria import claude-code ~/.claude/projects
+    alexandria import-inbox /inbox              (exports uploaded through the web UI)
+    alexandria stats
+    alexandria search "agent zero docker"
+    alexandria serve-mcp --port 8000
+    alexandria serve-web --port 8080
 
 Environment: CHAT_ARCHIVE_DSN (Postgres), CHAT_ARCHIVE_LANDING (landing zone directory),
 CHAT_ARCHIVE_TAG_RULES (tag rules YAML), CHAT_ARCHIVE_INBOX (upload inbox, default /inbox), CHAT_ARCHIVE_HIDE_TAG_PREFIXES (default client:).
@@ -25,7 +25,7 @@ from .importers import IMPORTERS
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="chat-archive", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="alexandria", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dsn", default=os.environ.get("CHAT_ARCHIVE_DSN"))
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate")

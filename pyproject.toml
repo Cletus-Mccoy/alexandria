@@ -1,7 +1,10 @@
 [project]
-name = "chat-archive"
+name = "alexandria"
 version = "0.1.0"
-description = "One searchable archive of every AI conversation: ChatGPT, claude.ai, Claude Code, Codex, Agent Zero"
+description = "Alexandria: one searchable, secret-masked archive of every AI conversation, with an MCP server for agents"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "psycopg[binary]>=3.2",
@@ -14,6 +17,8 @@ dependencies = [
 ]
 
 [project.scripts]
+alexandria = "chat_archive.cli:main"
+# Kept so existing deployments and their compose commands keep working.
 chat-archive = "chat_archive.cli:main"
 
 [project.optional-dependencies]
@@ -23,7 +28,7 @@ test = ["pytest>=8", "httpx>=0.27"]
 testpaths = ["tests"]
 
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

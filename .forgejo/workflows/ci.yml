@@ -1,6 +1,6 @@
 name: ci
 
-# Same checkout pattern as the other homelab repos (the job token, FORGE_URL set by the runner).
+# Checkout from the forge with the job token (FORGE_URL is set by the runner).
 # The Postgres service runs the end-to-end database test. No credentials belong here: the runner executes PR code.
 on:
   pull_request:
