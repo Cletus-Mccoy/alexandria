@@ -63,12 +63,14 @@ form.upload{display:flex;gap:.8rem;align-items:center;margin:1rem 0 1.5rem}.note
 .result{padding:.6rem .9rem;border-radius:6px;background:var(--soft);margin-bottom:1rem}.state-failed,.state-rejected{color:#c0392b}
 """
 
-# Tab icon: an archive box, drawn inline so it needs no file or dependency. Name-neutral on purpose (the service may be renamed).
+# Tab icon: a temple pediment with columns around an A, blue to purple on navy (the Alexandria logo motif), drawn inline so it
+# needs no file or dependency.
 FAVICON = (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
-    '<rect x="3" y="5" width="26" height="7" rx="2" fill="#0a66c2"/>'
-    '<path d="M5 13h22v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" fill="#4a90d9"/>'
-    '<rect x="12" y="16" width="8" height="3" rx="1.5" fill="#fff"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs>'
+    '<rect width="32" height="32" rx="7" fill="#0d1226"/>'
+    '<g fill="none" stroke="url(#g)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M4 12L16 4.5 28 12z"/><path d="M8 15v9.5M24 15v9.5M11.5 24.5L16 14l4.5 10.5M13.3 20.5h5.4M5 27.5h22"/></g></svg>'
 )
 
 TEMPLATES = {
