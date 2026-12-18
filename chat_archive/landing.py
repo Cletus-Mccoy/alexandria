@@ -51,8 +51,12 @@ def store(src: Path, source: str, mode: str, root: Path, live_key: str | None = 
     target = root / rel
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = target.with_suffix(".tmp")
-    with open(src, "rb") as fin, gzip.open(tmp, "wb", compresslevel=6) as fout:
-        shutil.copyfileobj(fin, fout, 1 << 20)
+    try:
+        with open(src, "rb") as fin, gzip.open(tmp, "wb", compresslevel=6) as fout:
+            shutil.copyfileobj(fin, fout, 1 << 20)
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # never leave a partial copy behind; the landed file stays as it was
+        raise
     os.chmod(tmp, 0o600)
     os.replace(tmp, target)
     return Landed(digest, size, str(rel), True)

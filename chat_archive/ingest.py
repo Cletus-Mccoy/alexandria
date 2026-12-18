@@ -1,6 +1,7 @@
 """Import pipeline: land the original, parse, mask secrets, tag, store."""
 from __future__ import annotations
 
+import errno
 from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
@@ -11,15 +12,29 @@ from .secrets import mask
 from .tags import load_rules, tag_conversation
 
 
-def run(conn, source: str, path: Path, landing_root: Path, *, force: bool = False, log=print) -> Counter:
+def run(conn, source: str, path: Path, landing_root: Path, *, force: bool = False, skip_unreadable: bool = False,
+        log=print) -> Counter:
+    """skip_unreadable: count and skip a file that raises OSError instead of stopping (source folders, not uploads)."""
     imp = IMPORTERS[source]
     rules = load_rules()
     totals: Counter = Counter()
     snapshot = getattr(imp, "snapshot", None)  # live databases: land and parse a consistent copy, never the original
     for f in imp.files(path):
-        with (snapshot(f) if snapshot else nullcontext(f)) as content:
-            _ingest_file(conn, imp, source, path, f, content, landing_root, rules, totals, force)
+        try:
+            with (snapshot(f) if snapshot else nullcontext(f)) as content:
+                _ingest_file(conn, imp, source, path, f, content, landing_root, rules, totals, force)
+        except OSError as e:
+            if not skip_unreadable:
+                raise
+            # One unreadable file (a live transcript replaced while it is read over a network share, a permission
+            # error) must not cost the rest of the source this round. Drop its partial work and retry it next run.
+            conn.rollback()
+            totals[SKIPPED] += 1
+            log(f"skipped {source} file {f.name}: {errno.errorcode.get(e.errno, type(e).__name__)}, retried next run")
     return totals
+
+
+SKIPPED = "files skipped (unreadable)"
 
 
 def _ingest_file(conn, imp, source, path, f, content, landing_root, rules, totals, force) -> None:

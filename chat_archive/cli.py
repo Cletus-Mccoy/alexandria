@@ -76,9 +76,12 @@ def main(argv=None) -> int:
             if not args.path.exists():
                 print(f"error: {args.path} does not exist", file=sys.stderr)
                 return 2
-            totals = ingest.run(conn, args.source, args.path.expanduser(), args.landing.expanduser(), force=args.force)
+            totals = ingest.run(conn, args.source, args.path.expanduser(), args.landing.expanduser(), force=args.force,
+                                skip_unreadable=True)
             for k, v in sorted(totals.items()):
                 print(f"{k:<28} {v}")
+            if totals[ingest.SKIPPED]:
+                return 3  # the rest was imported; a nonzero exit keeps the skipped files visible to the caller
         elif args.cmd == "import-inbox":
             from . import inbox
             inbox.process(conn, args.landing.expanduser(), args.path)
