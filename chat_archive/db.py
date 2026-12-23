@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS files (
     UNIQUE (source, sha256)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS files_live_key ON files (source, live_key) WHERE live_key IS NOT NULL;
+-- Size and mtime of a live file at its last successful import: an unchanged file is skipped without being read
+-- (card 1613). Rows from before this migration have NULLs, so their files are read (and hashed) once more.
+ALTER TABLE files ADD COLUMN IF NOT EXISTS src_size bigint;
+ALTER TABLE files ADD COLUMN IF NOT EXISTS src_mtime_ns bigint;
 
 CREATE TABLE IF NOT EXISTS conversations (
     id              bigserial PRIMARY KEY,
@@ -92,6 +96,21 @@ def file_unchanged(conn, source: str, live_key: str, sha256: str) -> bool:
     with conn.cursor() as cur:
         cur.execute("SELECT 1 FROM files WHERE source = %s AND live_key = %s AND sha256 = %s", (source, live_key, sha256))
         return cur.fetchone() is not None
+
+
+def file_stat_unchanged(conn, source: str, live_key: str, size: int, mtime_ns: int) -> bool:
+    """True when a live file has the size and mtime recorded at its last successful import."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM files WHERE source = %s AND live_key = %s AND src_size = %s AND src_mtime_ns = %s",
+                    (source, live_key, size, mtime_ns))
+        return cur.fetchone() is not None
+
+
+def record_stat(conn, source: str, live_key: str, size: int, mtime_ns: int) -> None:
+    """Remember a live file's size and mtime; committed with the rest of that file's import."""
+    with conn.cursor() as cur:
+        cur.execute("UPDATE files SET src_size = %s, src_mtime_ns = %s WHERE source = %s AND live_key = %s",
+                    (size, mtime_ns, source, live_key))
 
 
 def _clean(value):

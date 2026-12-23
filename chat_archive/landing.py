@@ -37,8 +37,9 @@ def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._\-]+", "_", name).strip("_")[:150] or "file"
 
 
-def store(src: Path, source: str, mode: str, root: Path, live_key: str | None = None) -> Landed:
-    digest = sha256_of(src)
+def store(src: Path, source: str, mode: str, root: Path, live_key: str | None = None, digest: str | None = None) -> Landed:
+    """digest: the file's SHA-256 when the caller already computed it (saves reading the file once more)."""
+    digest = digest or sha256_of(src)
     size = src.stat().st_size
     if mode == "versioned":
         now = dt.datetime.now(dt.timezone.utc)

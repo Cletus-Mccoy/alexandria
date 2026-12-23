@@ -20,9 +20,20 @@ def run(conn, source: str, path: Path, landing_root: Path, *, force: bool = Fals
     totals: Counter = Counter()
     snapshot = getattr(imp, "snapshot", None)  # live databases: land and parse a consistent copy, never the original
     for f in imp.files(path):
+        live_key = _live_key(imp, path, f)
         try:
+            # A live file (Claude Code, Codex transcripts on a network share) with the size and mtime of its last
+            # successful import is skipped without being opened: a stat is cheap, reading gigabytes every run is not.
+            # Snapshotted databases are left out: their WAL can change while the main file's size and mtime do not.
+            stat = None
+            if live_key and not snapshot:
+                st = f.stat()
+                stat = (st.st_size, st.st_mtime_ns)
+                if not force and db.file_stat_unchanged(conn, source, live_key, *stat):
+                    totals[UNCHANGED] += 1
+                    continue
             with (snapshot(f) if snapshot else nullcontext(f)) as content:
-                _ingest_file(conn, imp, source, path, f, content, landing_root, rules, totals, force)
+                _ingest_file(conn, imp, source, f, content, landing_root, rules, totals, force, live_key, stat)
         except OSError as e:
             if not skip_unreadable:
                 raise
@@ -35,17 +46,34 @@ def run(conn, source: str, path: Path, landing_root: Path, *, force: bool = Fals
 
 
 SKIPPED = "files skipped (unreadable)"
+UNCHANGED = "files unchanged"
 
 
-def _ingest_file(conn, imp, source, path, f, content, landing_root, rules, totals, force) -> None:
-    live_key = str(f.relative_to(path)) if imp.LANDING_MODE == "latest" and path.is_dir() else (f.name if imp.LANDING_MODE == "latest" else None)
+def _live_key(imp, path: Path, f: Path) -> str | None:
+    if imp.LANDING_MODE != "latest":
+        return None
+    return str(f.relative_to(path)) if path.is_dir() else f.name
+
+
+def _ingest_file(conn, imp, source, f, content, landing_root, rules, totals, force, live_key, stat) -> None:
+    """stat: (size, mtime_ns) of a live file taken before it was read; stored so the next run can skip it.
+
+    Taken before reading, so a file that grows while it is read has a different stat next run and is read again.
+    A changed file is always read whole: a transcript's conversations are rebuilt from the full file and replace
+    the stored ones, so new lines are imported exactly once."""
+    digest = None
     if live_key and not force:
         digest = landing.sha256_of(content)
         if db.file_unchanged(conn, source, live_key, digest):
-            totals["files unchanged"] += 1
+            if stat:
+                db.record_stat(conn, source, live_key, *stat)  # touched but identical: skip it by stat next time
+                conn.commit()
+            totals[UNCHANGED] += 1
             return
-    landed = landing.store(content, source, imp.LANDING_MODE, landing_root, live_key=live_key)
+    landed = landing.store(content, source, imp.LANDING_MODE, landing_root, live_key=live_key, digest=digest)
     file_id = db.record_file(conn, source, f.name, live_key, landed, imp.LANDING_MODE)
+    if live_key and stat:
+        db.record_stat(conn, source, live_key, *stat)
     totals["files landed" if landed.stored else "files already landed"] += 1
     convs = imp.parse(f, content) if content is not f else imp.parse(f)
     for conv in convs:

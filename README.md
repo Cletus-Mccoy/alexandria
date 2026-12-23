@@ -53,7 +53,8 @@ without them. Conversations with a hidden tag prefix stay out of lists until
 The container image (`Dockerfile`) runs the MCP server on port 8000 as an unprivileged user; the same image runs
 the web UI (`alexandria serve-web`) and the importers. The environment variables keep their `CHAT_ARCHIVE_` prefix.
 
-Re-running an import is safe: unchanged live files are skipped by hash, unchanged conversations are left alone.
+Re-running an import is safe: live files with the size and mtime of their last import are skipped without being
+read, touched but identical files are skipped by hash, unchanged conversations are left alone.
 
 ## Sources
 

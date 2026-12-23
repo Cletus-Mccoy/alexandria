@@ -24,9 +24,10 @@ def fake_source(tmp_path, monkeypatch):
     imp = types.SimpleNamespace(files=lambda path: files, LANDING_MODE="latest")
     monkeypatch.setitem(ingest.IMPORTERS, "fake", imp)
     monkeypatch.setattr(ingest, "load_rules", lambda: [])
+    monkeypatch.setattr(ingest.db, "file_stat_unchanged", lambda *a: False)
     seen = []
 
-    def fake_ingest(conn, imp, source, path, f, content, landing_root, rules, totals, force):
+    def fake_ingest(conn, imp, source, f, content, landing_root, rules, totals, force, live_key, stat):
         if f.name == "b.jsonl":
             raise OSError(errno.ESTALE, "Stale file handle")
         seen.append(f.name)
