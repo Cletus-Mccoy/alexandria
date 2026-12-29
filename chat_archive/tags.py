@@ -44,10 +44,14 @@ def load_rules(path: str | None = None) -> list[Rule]:
 
 
 def tag_conversation(conv: Conversation, rules: list[Rule]) -> list[str]:
+    return match(rules, conv.title, conv.project, [m.text for m in conv.messages if m.text])
+
+
+def match(rules: list[Rule], title: str | None, project: str | None, texts: list[str]) -> list[str]:
     if not rules:
         return []
-    haystack = "\n".join([conv.title or ""] + [m.text for m in conv.messages if m.text])
-    project = (conv.project or "").lower()
+    haystack = "\n".join([title or ""] + texts)
+    project = (project or "").lower()
     tags = []
     for r in rules:
         if (r.words and r.words.search(haystack)) or any(p in project for p in r.projects):
@@ -58,3 +62,14 @@ def tag_conversation(conv: Conversation, rules: list[Rule]) -> list[str]:
 def hidden_prefixes() -> list[str]:
     raw = os.environ.get("CHAT_ARCHIVE_HIDE_TAG_PREFIXES", "client:")
     return [p.strip() for p in raw.split(",") if p.strip()]
+
+
+def is_hidden(tag: str) -> bool:
+    return tag.startswith(tuple(hidden_prefixes()))
+
+
+def mcp_may_ask(tag: str) -> bool:
+    """Whether MCP callers may name this hidden tag. CHAT_ARCHIVE_MCP_HIDDEN_TAGS unset: any; set: only those
+    listed (comma-separated), so an empty value means none."""
+    allowed = os.environ.get("CHAT_ARCHIVE_MCP_HIDDEN_TAGS")
+    return allowed is None or tag in [t.strip() for t in allowed.split(",")]

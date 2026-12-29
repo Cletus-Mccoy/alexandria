@@ -17,7 +17,7 @@ library burned; the point of keeping copies is that yours do not.
 ## How it works
 
 1. **Landing zone**: each original export or transcript is stored gzipped under its SHA-256. Exports are kept
-   forever and never rewritten (evidence); live transcripts keep only their latest copy.
+   forever and never rewritten (evidence); live transcripts keep only their latest copy. Optionally encrypted with [age](https://age-encryption.org), see below.
 2. **Importers**: one per source, into a common shape (conversation, messages with role, kind, time, tool name).
    ChatGPT keeps the branch that was active at export time and counts the others. Claude Code subagents become
    their own conversations, linked to their parent session.
@@ -25,6 +25,7 @@ library burned; the point of keeping copies is that yours do not.
    `[masked:<kind>]` before anything reaches the database.
 4. **Tagging**: rules from a YAML file (`CHAT_ARCHIVE_TAG_RULES`) tag conversations, for example by client.
    Tags with a hidden prefix (default `client:`) are left out of search unless asked for by name.
+   An import tags new and changed conversations; run `alexandria retag` after changing the rules.
 5. **Search**: Postgres full-text search (`websearch_to_tsquery`: quotes, `-word`, `or`), best snippet per conversation.
 
 ## Use
@@ -71,6 +72,27 @@ read, touched but identical files are skipped by hash, unchanged conversations a
 
 Live SQLite databases are never opened in place: the importer copies the database and its WAL to a private temp
 dir, checks the copy, consolidates it with the backup API and lands and parses that snapshot.
+
+## Client work
+
+Conversations with a `client:` tag are hidden everywhere unless a caller names the tag. By default any MCP caller may
+do that. Set `CHAT_ARCHIVE_MCP_HIDDEN_TAGS` on an MCP server to the hidden tags its callers may name
+(comma-separated); an empty value means none. The server cannot tell its callers apart, so agents for one client
+get their own MCP server with only that client's tag.
+
+## Encrypting the landing zone
+
+Off by default: originals are gzipped with mode 0600. To encrypt them:
+
+1. `age-keygen -o key.txt` on a trusted machine. Keep the private key in a password manager, not on the archive's
+   host. Without it the originals cannot be read back.
+2. Set `CHAT_ARCHIVE_LANDING_RECIPIENTS` to the public key (`age1...`; several are allowed) for the importer. New
+   originals land as `.gz.age`; the importer never needs the private key.
+3. Once, for what landed before: stop the importer and run `alexandria encrypt-landing --identity key.txt`. Each
+   plaintext file is removed only after its encrypted copy was decrypted and matched. It exits 3 when a file failed.
+
+Read one back with `age -d -i key.txt FILE.gz.age | gunzip`. Outside the scope of this encryption: the inbox until an
+upload is imported, the short-lived snapshots of live databases, the sources themselves, and backups made earlier.
 
 ## Tests
 

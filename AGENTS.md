@@ -9,7 +9,8 @@ paths of a real deployment) and no real conversation content. Deployments pin a 
 - **The database holds masked text only.** Every importer goes through `ingest.run`, which masks secrets
   before storing. Unmasked originals exist only in the landing zone. Never add a path that writes raw text to the database.
 - **The landing zone is evidence.** Exports are stored once, by hash, and never rewritten (they are the
-  provenance record). Only live transcripts (Claude Code, Codex) are replaced in place.
+  provenance record). Only live transcripts (Claude Code, Codex) are replaced in place;
+  `encrypt-landing` changes the wrapping, never the original inside it.
 - **Never print conversation content** in logs, CLI output, cards or PRs. Counts, ids, dates and masked
   search snippets only. Tests use synthetic fixtures; real data stays on the machine it came from.
 - **Client conversations stay apart.** Tag rules (site data, not in this repo) tag them; the MCP tools hide

@@ -15,7 +15,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from . import db
 from .model import KINDS, TEXT
-from .tags import hidden_prefixes
+from .tags import hidden_prefixes, is_hidden, mcp_may_ask
 
 DSN = os.environ.get("CHAT_ARCHIVE_DSN", "")
 MAX_LIMIT = 50
@@ -37,6 +37,10 @@ def _date(value: str | None):
     return dt.datetime.fromisoformat(value).replace(tzinfo=dt.timezone.utc) if len(value) == 10 else dt.datetime.fromisoformat(value)
 
 
+def _askable(tags: list[str] | None) -> list[str]:
+    return [t for t in tags or [] if mcp_may_ask(t)]
+
+
 def _plain(row: dict) -> dict:
     return {k: (v.isoformat() if isinstance(v, dt.datetime) else (float(v) if k == "rank" else v)) for k, v in row.items()}
 
@@ -46,10 +50,12 @@ def _plain(row: dict) -> dict:
 def search_conversations(query: str, source: str | None = None, since: str | None = None, until: str | None = None,
                          include_tool_output: bool = False, tag: str | None = None,
                          include_tags: list[str] | None = None, limit: int = 10) -> dict:
+    if tag and is_hidden(tag) and not mcp_may_ask(tag):
+        return {"results": []}
     kinds = KINDS if include_tool_output else (TEXT,)
     with db.connect(DSN) as conn:
         rows = db.search(conn, query, source=source, since=_date(since), until=_date(until), kinds=kinds, tag=tag,
-                         hide_prefixes=hidden_prefixes(), include_tags=include_tags or [], limit=min(limit, MAX_LIMIT))
+                         hide_prefixes=hidden_prefixes(), include_tags=_askable(include_tags), limit=min(limit, MAX_LIMIT))
     return {"results": [_plain(r) for r in rows]}
 
 
@@ -59,7 +65,7 @@ def get_conversation(conversation_id: int, offset: int = 0, limit: int = 30, inc
     with db.connect(DSN) as conn:
         conv = db.get_conversation(conn, conversation_id, offset=offset, limit=min(limit, MAX_LIMIT),
                                    kinds=None if include_tool_output else (TEXT,),
-                                   hide_prefixes=hidden_prefixes(), include_tags=include_tags or [])
+                                   hide_prefixes=hidden_prefixes(), include_tags=_askable(include_tags))
     if not conv:
         return {"error": "not found, or hidden (pass its tag in include_tags)"}
     conv.pop("file_id", None)

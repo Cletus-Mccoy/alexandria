@@ -7,6 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .model import TEXT, Conversation
+from .tags import match
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
@@ -156,6 +157,32 @@ def upsert(conn, conv: Conversation, file_id: int | None, tags: list[str], secre
                 cp.write_row((cid, i, m.external_id, m.role, m.kind, m.name, m.created_at, m.text,
                               json.dumps(m.meta) if m.meta else "{}"))
     return status
+
+
+def move_landed(conn, old: str, new: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute("UPDATE files SET landing_path = %s WHERE landing_path = %s", (new, old))
+    conn.commit()
+
+
+def retag(conn, rules) -> dict[str, int]:
+    """Apply the rules to every stored conversation: an import only tags new and changed ones."""
+    totals = {"conversations checked": 0, "conversations retagged": 0}
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM conversations ORDER BY id")
+        for cid in [r["id"] for r in cur.fetchall()]:
+            cur.execute("SELECT title, project, tags FROM conversations WHERE id = %s", (cid,))
+            conv = cur.fetchone()
+            if not conv:
+                continue
+            cur.execute("SELECT text FROM messages WHERE conversation_id = %s AND text <> '' ORDER BY seq", (cid,))
+            tags = match(rules, conv["title"], conv["project"], [r["text"] for r in cur.fetchall()])
+            totals["conversations checked"] += 1
+            if tags != conv["tags"]:
+                cur.execute("UPDATE conversations SET tags = %s WHERE id = %s", (tags, cid))
+                totals["conversations retagged"] += 1
+    conn.commit()
+    return totals
 
 
 def _hidden_filter(hide_prefixes: list[str], include_tags: list[str]) -> tuple[str, list]:
